@@ -251,6 +251,7 @@ namespace HaidaoMayhemDesktop
         private async void PollLeagueClient(object sender, EventArgs e)
         {
             clientTimer.Stop();
+            string stage = "定位 LCU lockfile";
             try
             {
                 if (String.IsNullOrEmpty(lockfilePath) || !File.Exists(lockfilePath))
@@ -264,7 +265,8 @@ namespace HaidaoMayhemDesktop
                     }
                 }
 
-                string[] parts = File.ReadAllText(lockfilePath).Trim().Split(':');
+                stage = "读取 LCU lockfile";
+                string[] parts = ReadLockfile(lockfilePath).Trim().Split(':');
                 if (parts.Length < 5)
                 {
                     SetClientState("检测到客户端，但 LCU lockfile 内容无效", null);
@@ -273,9 +275,11 @@ namespace HaidaoMayhemDesktop
                 }
                 int port = Int32.Parse(parts[2]);
                 string password = parts[3];
+                stage = "读取对局阶段";
                 string phase = await GetLcu("https://127.0.0.1:" + port + "/lol-gameflow/v1/gameflow-phase", password);
                 if (phase.Trim().Trim('"') == "ChampSelect")
                 {
+                    stage = "读取英雄选择会话";
                     string session = await GetLcu("https://127.0.0.1:" + port + "/lol-champ-select/v1/session", password);
                     string championId = FindMyChampionId(session);
                     SetClientState(String.IsNullOrEmpty(championId) ? "正在读取英雄选择" : "已同步客户端英雄", championId);
@@ -302,12 +306,37 @@ namespace HaidaoMayhemDesktop
                 string detail = ex.Status == WebExceptionStatus.Timeout ? "连接超时" : "连接被拒绝或接口暂不可用";
                 SetClientState("检测到客户端，但 LCU 接口" + detail, null);
             }
+            catch (IOException)
+            {
+                lockfilePath = null;
+                SetClientState(stage == "读取 LCU lockfile"
+                    ? "客户端已检测到，但 lockfile 暂不可读 · 请点“定位客户端”重选 LeagueClientUx.exe"
+                    : "LCU 通信中断（" + stage + "）· 正在自动重试", null);
+            }
             catch (Exception ex)
             {
                 lockfilePath = null;
                 SetClientState("检测到客户端，但读取失败（" + ex.GetType().Name + "）", null);
             }
             finally { clientTimer.Start(); }
+        }
+
+        private static string ReadLockfile(string path)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = new StreamReader(stream, Encoding.UTF8, true)) return reader.ReadToEnd();
+                }
+                catch (IOException)
+                {
+                    if (attempt == 2) throw;
+                    System.Threading.Thread.Sleep(120);
+                }
+            }
+            return String.Empty;
         }
 
         private static string FindLockfile(out string status)
