@@ -35,6 +35,9 @@ namespace HaidaoMayhemDesktop
         private bool screenScanBusy;
         private string lockfilePath;
         private string lastOcrStatus;
+        private readonly string clientPathSettingsFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "HaidaoMayhem", "LeagueClientUx.path");
         private string lastChampionId;
         private string lastStatus;
         private string lastSentChampionId;
@@ -198,7 +201,51 @@ namespace HaidaoMayhemDesktop
 
         private void HandleWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            if (e.TryGetWebMessageAsString() == "ready") SendClientState(true);
+            string message = e.TryGetWebMessageAsString();
+            if (message == "ready") SendClientState(true);
+            else if (message == "locate-client") LocateClientExecutable();
+        }
+
+        private void LocateClientExecutable()
+        {
+            string initialDirectory = null;
+            try
+            {
+                if (File.Exists(clientPathSettingsFile))
+                {
+                    string savedPath = File.ReadAllText(clientPathSettingsFile).Trim();
+                    if (File.Exists(savedPath)) initialDirectory = Path.GetDirectoryName(savedPath);
+                }
+            }
+            catch { }
+
+            using (var dialog = new OpenFileDialog())
+            {
+                dialog.Title = "选择英雄联盟客户端程序";
+                dialog.Filter = "英雄联盟客户端 (LeagueClientUx.exe)|LeagueClientUx.exe|所有程序 (*.exe)|*.exe";
+                dialog.CheckFileExists = true;
+                dialog.Multiselect = false;
+                if (!String.IsNullOrEmpty(initialDirectory)) dialog.InitialDirectory = initialDirectory;
+                else if (Directory.Exists(@"C:\Riot Games\League of Legends")) dialog.InitialDirectory = @"C:\Riot Games\League of Legends";
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    string settingsDirectory = Path.GetDirectoryName(clientPathSettingsFile);
+                    Directory.CreateDirectory(settingsDirectory);
+                    File.WriteAllText(clientPathSettingsFile, dialog.FileName, Encoding.UTF8);
+                    lockfilePath = FindLockfileFromExecutable(dialog.FileName);
+                    SetClientState(lockfilePath == null
+                        ? "已记住客户端位置，但未找到 LCU lockfile · 请确认选择的是 LeagueClientUx.exe"
+                        : "已定位客户端，正在连接 LCU", null);
+                    clientTimer.Stop();
+                    PollLeagueClient(null, EventArgs.Empty);
+                }
+                catch (Exception ex)
+                {
+                    SetClientState("保存客户端位置失败（" + ex.GetType().Name + "）", null);
+                }
+            }
         }
 
         private async void PollLeagueClient(object sender, EventArgs e)
@@ -268,6 +315,26 @@ namespace HaidaoMayhemDesktop
             Process[] clients = new Process[0];
             bool foundClient = false;
             bool readExecutablePath = false;
+            bool savedClientPathFound = false;
+            string settingsFile = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "HaidaoMayhem", "LeagueClientUx.path");
+            try
+            {
+                if (File.Exists(settingsFile))
+                {
+                    string savedPath = File.ReadAllText(settingsFile).Trim();
+                    savedClientPathFound = File.Exists(savedPath);
+                    string savedLockfile = FindLockfileFromExecutable(savedPath);
+                    if (savedLockfile != null)
+                    {
+                        status = null;
+                        return savedLockfile;
+                    }
+                }
+            }
+            catch { }
+
             try
             {
                 clients = Process.GetProcessesByName("LeagueClientUx");
@@ -284,16 +351,8 @@ namespace HaidaoMayhemDesktop
                         }
                         if (String.IsNullOrEmpty(executablePath)) continue;
                         readExecutablePath = true;
-                        DirectoryInfo directory = new DirectoryInfo(Path.GetDirectoryName(executablePath));
-                        for (int i = 0; directory != null && i < 6; i++, directory = directory.Parent)
-                        {
-                            string candidate = Path.Combine(directory.FullName, "lockfile");
-                            if (File.Exists(candidate))
-                            {
-                                status = null;
-                                return candidate;
-                            }
-                        }
+                        string candidate = FindLockfileFromExecutable(executablePath);
+                        if (candidate != null) { status = null; return candidate; }
                     }
                     catch { }
                 }
@@ -301,9 +360,24 @@ namespace HaidaoMayhemDesktop
             catch { }
             finally { foreach (Process process in clients) process.Dispose(); }
 
-            if (!foundClient) status = "未检测到客户端进程 · 请打开英雄联盟客户端后等待自动重试";
+            if (!foundClient && savedClientPathFound) status = "已记住客户端位置，但当前没有检测到客户端进程 · 请打开英雄联盟客户端";
+            else if (!foundClient) status = "未检测到客户端进程 · 请打开英雄联盟客户端后等待自动重试";
             else if (!readExecutablePath) status = "检测到客户端进程，但无法读取安装路径 · 请用同一 Windows 用户启动软件和游戏";
             else status = "检测到客户端进程，但尚未找到 LCU lockfile · 客户端启动完成后会自动重试";
+            return null;
+        }
+
+        private static string FindLockfileFromExecutable(string executablePath)
+        {
+            if (String.IsNullOrEmpty(executablePath)) return null;
+            DirectoryInfo directory;
+            try { directory = new DirectoryInfo(Path.GetDirectoryName(executablePath)); }
+            catch { return null; }
+            for (int i = 0; directory != null && i < 8; i++, directory = directory.Parent)
+            {
+                string candidate = Path.Combine(directory.FullName, "lockfile");
+                if (File.Exists(candidate)) return candidate;
+            }
             return null;
         }
 

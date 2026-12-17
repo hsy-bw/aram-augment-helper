@@ -9,6 +9,7 @@
 ## 功能与要求
 
 - 从英雄联盟客户端本地接口同步所选英雄。
+- 自动检测受 Windows 权限限制时，可点“定位客户端”选择 `LeagueClientUx.exe`；路径只保存在本机。
 - 游戏窗口处于前台时，在本机识别候选海克斯，并在独立窗口显示历史观察胜率、适配差值和样本量。
 - 支持 Windows 10/11 64 位；需要 Microsoft Edge WebView2 Runtime。
 - 若 OCR 初始化提示缺少运行库，请安装 [Microsoft Visual C++ 2015–2022 x64 Runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe)。

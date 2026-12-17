@@ -20,22 +20,18 @@ if (-not $SkipDataRefresh) {
     if ($LASTEXITCODE -ne 0) { throw '刷新统计数据失败；如需使用当前本地快照，可加 -SkipDataRefresh。' }
 }
 
-if (-not (Test-Path $packageFile)) {
-    python (Join-Path $desktopRoot 'download_webview2.py') | Out-Null
-}
-
 if (-not (Test-Path (Join-Path $packageRoot 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'))) {
+    if (-not (Test-Path $packageFile)) { python (Join-Path $desktopRoot 'download_webview2.py') | Out-Null }
     New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
     Expand-Archive -LiteralPath $packageFile -DestinationPath $packageRoot -Force
 }
 
-if (-not (Test-Path $ocrPackageFile) -or -not (Test-Path $ocrModelFile)) {
-    python (Join-Path $desktopRoot 'download_ocr.py') | Out-Null
-}
 if (-not (Test-Path (Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll'))) {
+    if (-not (Test-Path $ocrPackageFile)) { python (Join-Path $desktopRoot 'download_ocr.py') | Out-Null }
     New-Item -ItemType Directory -Force -Path $ocrPackageRoot | Out-Null
     Expand-Archive -LiteralPath $ocrPackageFile -DestinationPath $ocrPackageRoot -Force
 }
+if (-not (Test-Path $ocrModelFile)) { python (Join-Path $desktopRoot 'download_ocr.py') | Out-Null }
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $compiler)) {
@@ -82,6 +78,7 @@ $readme = @'
 启动：双击 海斗参谋.exe。请保留 wwwroot 文件夹和同目录 DLL，不要只复制 exe。
 本程序不需要域名或网络连接即可读取随包数据。首次打开时，浏览器内核会在本机建立用户配置文件。
 桌面版会尝试从英雄联盟客户端本机接口同步英雄选择；客户端未运行或接口不可用时可在软件中手动选择。
+如果自动检测显示无权读取客户端路径，请点击顶部“定位客户端”，选择 LeagueClientUx.exe。路径只保存在本机，不会上传。
 对局时请让英雄联盟游戏窗口处于前台；程序在本机识别画面中的海克斯卡片，并显示观察胜率、适配差值和样本量。双屏时可把本软件放在另一块屏幕查看。
 截图识别只在本机进行，临时截图处理后立即删除，不会上传。若画面识别失败，可先确认游戏窗口位于前台并使用简体中文界面。
 本机英雄同步使用 Riot 未正式支持的 LCU 接口，客户端更新后可能失效；程序不读游戏内存、不向游戏写入操作，也不上传客户端凭据。

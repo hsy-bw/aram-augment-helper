@@ -194,6 +194,8 @@ function applyClientChampion(id) {
 }
 
 if (window.chrome?.webview) {
+  $('locate-client').hidden = false;
+  $('locate-client').addEventListener('click', () => window.chrome.webview.postMessage('locate-client'));
   window.chrome.webview.addEventListener('message', event => {
     const message = event.data || {};
     if (message.type !== 'client-state') return;
@@ -209,7 +211,7 @@ if (window.chrome?.webview) {
     if (message.type === 'screen-ocr-error') $('ocr-status').textContent = `OCR 初始化失败：${message.message}`;
   });
   window.chrome.webview.postMessage('ready');
-}
+} else $('locate-client').hidden = true;
 
 $('champion-search').addEventListener('input', renderChampions);
 $('augment-search').addEventListener('input', () => renderAugments(getAugmentRows()));
