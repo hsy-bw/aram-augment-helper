@@ -3,11 +3,11 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using System.Management;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Tesseract;
@@ -364,34 +364,64 @@ namespace HaidaoMayhemDesktop
             password = null;
             try
             {
-                using (var searcher = new ManagementObjectSearcher(
-                    "SELECT Name, CommandLine FROM Win32_Process WHERE Name='LeagueClientUx.exe'"))
-                using (ManagementObjectCollection processes = searcher.Get())
+                foreach (Process process in Process.GetProcessesByName("LeagueClientUx"))
                 {
-                    foreach (ManagementObject process in processes)
+                    try
                     {
-                        using (process)
+                        string commandLine = GetProcessCommandLine(process.Id);
+                        string portText = GetCommandLineArgument(commandLine, "--app-port");
+                        string token = GetCommandLineArgument(commandLine, "--remoting-auth-token");
+                        if (Int32.TryParse(portText, out port) && port > 0 && !String.IsNullOrEmpty(token))
                         {
-                            string commandLine = Convert.ToString(process["CommandLine"]);
-                            string portText = GetCommandLineArgument(commandLine, "--app-port");
-                            string token = GetCommandLineArgument(commandLine, "--remoting-auth-token");
-                            if (Int32.TryParse(portText, out port) && port > 0 && !String.IsNullOrEmpty(token))
-                            {
-                                password = token;
-                                return true;
-                            }
+                            password = token;
+                            return true;
                         }
                     }
+                    catch { }
+                    finally { process.Dispose(); }
                 }
             }
             catch { }
             return false;
         }
 
+        private struct NativeUnicodeString
+        {
+            public ushort Length;
+            public ushort MaximumLength;
+            public IntPtr Buffer;
+        }
+
+        private static string GetProcessCommandLine(int processId)
+        {
+            const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+            const int ProcessCommandLineInformation = 60;
+            IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (process == IntPtr.Zero) return null;
+            IntPtr buffer = Marshal.AllocHGlobal(65536);
+            try
+            {
+                int returnedLength;
+                int status = NtQueryInformationProcess(process, ProcessCommandLineInformation, buffer, 65536, out returnedLength);
+                if (status != 0) return null;
+                NativeUnicodeString commandLine = (NativeUnicodeString)Marshal.PtrToStructure(buffer, typeof(NativeUnicodeString));
+                long bufferStart = buffer.ToInt64();
+                long textStart = commandLine.Buffer.ToInt64();
+                if (commandLine.Length == 0 || commandLine.Length % 2 != 0 || textStart < bufferStart + Marshal.SizeOf(typeof(NativeUnicodeString)) ||
+                    textStart + commandLine.Length > bufferStart + returnedLength) return null;
+                return Marshal.PtrToStringUni(commandLine.Buffer, commandLine.Length / 2);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+                CloseHandle(process);
+            }
+        }
+
         private static string GetCommandLineArgument(string commandLine, string name)
         {
             if (String.IsNullOrEmpty(commandLine)) return null;
-            string pattern = "(?:^|\\s)" + Regex.Escape(name) + "(?:=|\\s+)(?:\"([^\"]*)\"|(\\S+))";
+            string pattern = "(?:^|\\s)\\\"?" + Regex.Escape(name) + "(?:=|\\s+)(?:\"([^\"]*)\"|([^\\s\"]+))\\\"?";
             Match match = Regex.Match(commandLine, pattern, RegexOptions.IgnoreCase);
             if (!match.Success) return null;
             return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
@@ -493,17 +523,53 @@ namespace HaidaoMayhemDesktop
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
         private static extern bool CloseHandle(IntPtr handle);
 
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+        private static extern int NtQueryInformationProcess(IntPtr process, int informationClass, IntPtr information, int informationLength, out int returnLength);
+
         private static async System.Threading.Tasks.Task<string> GetLcu(string url, string password)
         {
-            var request = (HttpWebRequest)WebRequest.Create(url);
-            request.Method = "GET";
-            request.Timeout = 1800;
-            request.ReadWriteTimeout = 1800;
-            request.Headers[HttpRequestHeader.Authorization] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("riot:" + password));
-            request.ServerCertificateValidationCallback = (sender, certificate, chain, errors) =>
-                ((HttpWebRequest)sender).RequestUri.IsLoopback;
-            using (var response = (HttpWebResponse)await request.GetResponseAsync())
-            using (var reader = new StreamReader(response.GetResponseStream())) return await reader.ReadToEndAsync();
+            string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            string pythonPath = Path.Combine(baseDirectory, "python", "python.exe");
+            string helperPath = Path.Combine(baseDirectory, "lcu_request.py");
+            if (!File.Exists(pythonPath) || !File.Exists(helperPath))
+                throw new IOException("LCU 网络组件缺失，请解压完整软件包后重试");
+
+            var startInfo = new ProcessStartInfo(pythonPath, "\"" + helperPath + "\"")
+            {
+                WorkingDirectory = Path.GetDirectoryName(pythonPath),
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using (var process = new Process { StartInfo = startInfo })
+            {
+                if (!process.Start()) throw new IOException("LCU 网络组件无法启动");
+                var outputTask = process.StandardOutput.ReadToEndAsync();
+                var errorTask = process.StandardError.ReadToEndAsync();
+                var input = new System.Collections.Generic.Dictionary<string, string>();
+                input["url"] = url;
+                input["password"] = password;
+                await process.StandardInput.WriteAsync(new JavaScriptSerializer().Serialize(input));
+                process.StandardInput.Close();
+                bool exited = await System.Threading.Tasks.Task.Run(() => process.WaitForExit(5000));
+                if (!exited)
+                {
+                    try { process.Kill(); }
+                    catch { }
+                    throw new TimeoutException("LCU 接口连接超时");
+                }
+
+                string output = await outputTask;
+                await errorTask;
+                object parsed = new JavaScriptSerializer().DeserializeObject(output);
+                var result = parsed as System.Collections.IDictionary;
+                if (result == null) throw new IOException("LCU 网络组件返回无效结果");
+                int status = Convert.ToInt32(result["status"]);
+                if (status != 200) throw new WebException("LCU HTTP " + status.ToString());
+                return Convert.ToString(result["body"]);
+            }
         }
 
         private static string FindMyChampionId(string json)

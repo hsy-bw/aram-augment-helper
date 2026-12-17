@@ -54,6 +54,23 @@ Copy-Item -LiteralPath (Join-Path $desktopRoot 'third-party-licenses') -Destinat
 New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'tessdata') | Out-Null
 Copy-Item -LiteralPath $ocrModelFile -Destination (Join-Path $appRoot 'tessdata\chi_sim.traineddata') -Force
 
+$pythonCommand = Get-Command python -ErrorAction Stop
+$pythonRoot = Split-Path -Parent $pythonCommand.Source
+$bundledPython = Join-Path $appRoot 'python'
+New-Item -ItemType Directory -Force -Path $bundledPython | Out-Null
+Copy-Item -LiteralPath (Join-Path $pythonRoot 'python.exe'), (Join-Path $pythonRoot 'python311.dll'), (Join-Path $pythonRoot 'python3.dll'), (Join-Path $pythonRoot 'vcruntime140.dll'), (Join-Path $pythonRoot 'vcruntime140_1.dll') -Destination $bundledPython -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $pythonRoot 'Lib'), (Join-Path $pythonRoot 'DLLs') -Destination $bundledPython -Recurse -Force
+$pythonLib = Join-Path $bundledPython 'Lib'
+foreach ($unusedModule in @('site-packages','test','__pycache__','ensurepip','idlelib','tkinter','turtledemo','curses','distutils','lib2to3','venv')) {
+    $unusedPath = Join-Path $pythonLib $unusedModule
+    if (Test-Path $unusedPath) { Remove-Item -LiteralPath $unusedPath -Recurse -Force }
+}
+Get-ChildItem -LiteralPath $pythonLib -Directory -Filter '__pycache__' -Recurse | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath $pythonLib -File -Filter '*.pyc' -Recurse | Remove-Item -Force
+Copy-Item -LiteralPath (Join-Path $pythonRoot 'LICENSE.txt') -Destination (Join-Path $appRoot '第三方许可\Python-License.txt') -Force
+Set-Content -LiteralPath (Join-Path $bundledPython 'python311._pth') -Value @('.','Lib','DLLs','import site') -Encoding ASCII
+Copy-Item -LiteralPath (Join-Path $desktopRoot 'lcu_request.py') -Destination $appRoot -Force
+
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $exePath = Join-Path $appRoot '海斗参谋.exe'
 $compilerArgs = @(
@@ -63,7 +80,6 @@ $compilerArgs = @(
     "/reference:$(Join-Path $framework 'System.Core.dll')",
     "/reference:$(Join-Path $framework 'System.Drawing.dll')",
     "/reference:$(Join-Path $framework 'System.Windows.Forms.dll')",
-    "/reference:$(Join-Path $framework 'System.Management.dll')",
     "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')",
     "/reference:$(Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll')",
     "/reference:$(Join-Path $libRoot 'Microsoft.Web.WebView2.Core.dll')",
@@ -103,3 +119,4 @@ if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -Path (Join-Path $appRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal
 Remove-Item -LiteralPath $stageRoot -Recurse -Force
 Get-Item -LiteralPath $zipPath | Select-Object FullName, Length
+
