@@ -9,6 +9,7 @@ let pendingClientChampion = '';
 let pendingOcrText = '';
 let previousOcrSet = '';
 let previousOcrCount = 0;
+let lastOcrCaptureTime = '';
 
 async function getJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
@@ -56,7 +57,9 @@ function getAugmentRows() {
     const smoothed = games ? (row.wins + base * 300) / (games + 300) : base;
     const delta = smoothed - base;
     const confidence = row.low_sample || games < 2500 ? 'low' : games < 10000 ? 'mid' : 'high';
-    return { id, row, name: global.name || `海克斯 ${id}`, rarity: global.rarity || 'silver', games, base, smoothed, delta, confidence };
+    const reliability = Math.sqrt(games / (games + 2500));
+    const rankScore = delta * reliability;
+    return { id, row, name: global.name || `海克斯 ${id}`, rarity: global.rarity || 'silver', games, base, smoothed, delta, confidence, reliability, rankScore };
   });
 }
 
@@ -88,7 +91,7 @@ function cardMarkup(item, index) {
 
 function renderSlots(rows) {
   const chosen = state.selected.map(id => rows.find(r => r.id === id)).filter(Boolean);
-  chosen.sort((a,b) => b.delta - a.delta || b.smoothed - a.smoothed);
+  chosen.sort((a,b) => b.rankScore - a.rankScore || b.delta - a.delta || b.smoothed - a.smoothed);
   const slots = chosen.map(cardMarkup);
   while (slots.length < 3) slots.push('<button class="option-card empty" data-empty><span class="plus">＋</span><span class="empty-label">添加一个候选</span><span class="slot-tag" style="margin-top:10px">EMPTY SLOT</span></button>');
   $('option-slots').innerHTML = slots.join('');
@@ -99,7 +102,7 @@ function renderSlots(rows) {
 function renderAugments(rows) {
   const query = $('augment-search').value.trim().toLowerCase();
   const selected = new Set(state.selected);
-  const candidates = rows.filter(r => !selected.has(r.id) && (!query || r.name.toLowerCase().includes(query))).sort((a,b) => b.delta - a.delta || b.smoothed - a.smoothed);
+  const candidates = rows.filter(r => !selected.has(r.id) && (!query || r.name.toLowerCase().includes(query))).sort((a,b) => b.rankScore - a.rankScore || b.delta - a.delta || b.smoothed - a.smoothed);
   $('library-count').textContent = `${rows.length} 项可选`;
   const shown = candidates.slice(0, query ? 80 : 30);
   $('augment-list').innerHTML = shown.length ? shown.map(item => `<div class="augment-row"><div class="augment-label"><span class="rarity-dot ${item.rarity}"></span><strong>${item.name}</strong></div><div class="augment-stats"><strong>${chinesePercent(item.row.win_rate)} <span style="color:${item.delta >= 0 ? 'var(--green)' : 'var(--red)'}">${item.delta >= 0 ? '+' : ''}${(item.delta*100).toFixed(1)}</span></strong><small>${num(item.games)} 局${item.confidence === 'low' ? ' · 小样本' : ''}</small></div><button class="add-button" data-add="${item.id}" aria-label="加入 ${item.name}" ${state.selected.length >= 3 ? 'disabled' : ''}>＋</button></div>`).join('') : '<div class="no-results">没有匹配的海克斯</div>';
@@ -135,21 +138,23 @@ function matchOcrNames(text) {
     const name = normalizeOcr(augment.name);
     if (name.length < 2) continue;
     let best = 0;
-    for (const line of lines) {
-      if (line.includes(name)) { best = 1; break; }
+    let lineIndex = Number.MAX_SAFE_INTEGER;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (line.includes(name)) { best = 1; lineIndex = index; break; }
       const width = name.length;
       const min = Math.max(2, width - 1), max = Math.min(line.length, width + 1);
       for (let length = min; length <= max; length++) {
         for (let start = 0; start + length <= line.length; start++) {
           const sample = line.slice(start, start + length);
           const score = 1 - editDistance(name, sample) / Math.max(width, length);
-          if (score > best) best = score;
+          if (score > best || (score === best && index < lineIndex)) { best = score; lineIndex = index; }
         }
       }
     }
-    if (best >= 0.78) scores.push({ id, score: best });
+    if (best >= 0.78) scores.push({ id, score: best, lineIndex });
   }
-  return scores.sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.id);
+  return scores.sort((a, b) => a.lineIndex - b.lineIndex || b.score - a.score).slice(0, 3).map(item => item.id);
 }
 function processOcrText(text) {
   pendingOcrText = text;
@@ -160,7 +165,7 @@ function processOcrText(text) {
   previousOcrSet = key;
   if (previousOcrCount >= 2 && key !== state.detected.slice().sort().join(',')) {
     state.detected = ids;
-    $('ocr-status').textContent = ids.length ? `识别到 ${ids.length} 项` : '未发现候选卡片';
+    $('ocr-status').textContent = ids.length ? `识别到 ${ids.length} 项${lastOcrCaptureTime ? ` · ${lastOcrCaptureTime}` : ''}` : '未发现候选卡片';
     render();
   } else if (!key) {
     $('ocr-status').textContent = '未发现候选卡片';
@@ -193,12 +198,14 @@ if (window.chrome?.webview) {
     const message = event.data || {};
     if (message.type !== 'client-state') return;
     $('client-status').textContent = message.status || '客户端状态未知';
+    $('client-status').title = $('client-status').textContent;
     const id = String(message.championId || '');
     if (id) applyClientChampion(id);
   });
   window.chrome.webview.addEventListener('message', event => {
     const message = event.data || {};
-    if (message.type === 'screen-ocr') processOcrText(message.text || '');
+    if (message.type === 'screen-status') { $('ocr-status').textContent = message.status || '等待游戏画面'; return; }
+    if (message.type === 'screen-ocr') { lastOcrCaptureTime = message.capturedAt || ''; processOcrText(message.text || ''); }
     if (message.type === 'screen-ocr-error') $('ocr-status').textContent = `OCR 初始化失败：${message.message}`;
   });
   window.chrome.webview.postMessage('ready');

@@ -34,6 +34,7 @@ namespace HaidaoMayhemDesktop
         private bool initialized;
         private bool screenScanBusy;
         private string lockfilePath;
+        private string lastOcrStatus;
         private string lastChampionId;
         private string lastStatus;
         private string lastSentChampionId;
@@ -103,14 +104,25 @@ namespace HaidaoMayhemDesktop
         private async void ScanGameScreen(object sender, EventArgs e)
         {
             if (screenScanBusy) return;
+            Rectangle bounds;
+            if (!TryGetForegroundGameBounds(out bounds))
+            {
+                SetOcrStatus("等待游戏窗口成为前台窗口");
+                return;
+            }
             screenScanBusy = true;
             try
             {
-                string text = await System.Threading.Tasks.Task.Run(() => CaptureAndRecognize());
-                if (String.IsNullOrWhiteSpace(text)) return;
+                SetOcrStatus("正在读取游戏画面");
+                string text = await System.Threading.Tasks.Task.Run(() => CaptureAndRecognize(bounds));
+                if (String.IsNullOrWhiteSpace(text))
+                {
+                    SetOcrStatus("没有识别到文字；请确认游戏画面清晰");
+                    return;
+                }
                 if (browser.CoreWebView2 != null)
                 {
-                    string payload = new JavaScriptSerializer().Serialize(new { type = "screen-ocr", text = text });
+                    string payload = new JavaScriptSerializer().Serialize(new { type = "screen-ocr", text = text, capturedAt = DateTime.Now.ToString("HH:mm:ss") });
                     browser.CoreWebView2.PostWebMessageAsJson(payload);
                 }
             }
@@ -125,10 +137,16 @@ namespace HaidaoMayhemDesktop
             finally { screenScanBusy = false; }
         }
 
-        private string CaptureAndRecognize()
+        private void SetOcrStatus(string status)
         {
-            Rectangle bounds;
-            if (!TryGetForegroundGameBounds(out bounds)) return null;
+            if (lastOcrStatus == status || browser.CoreWebView2 == null) return;
+            lastOcrStatus = status;
+            string payload = new JavaScriptSerializer().Serialize(new { type = "screen-status", status = status });
+            browser.CoreWebView2.PostWebMessageAsJson(payload);
+        }
+
+        private string CaptureAndRecognize(Rectangle bounds)
+        {
             using (var bitmap = new Bitmap(bounds.Width, bounds.Height))
             using (var graphics = Graphics.FromImage(bitmap))
             {
@@ -189,16 +207,23 @@ namespace HaidaoMayhemDesktop
             try
             {
                 if (String.IsNullOrEmpty(lockfilePath) || !File.Exists(lockfilePath))
-                    lockfilePath = FindLockfile();
-
-                if (String.IsNullOrEmpty(lockfilePath))
                 {
-                    SetClientState("未检测到英雄联盟客户端", null);
-                    return;
+                    string detectionStatus;
+                    lockfilePath = FindLockfile(out detectionStatus);
+                    if (String.IsNullOrEmpty(lockfilePath))
+                    {
+                        SetClientState(detectionStatus, null);
+                        return;
+                    }
                 }
 
                 string[] parts = File.ReadAllText(lockfilePath).Trim().Split(':');
-                if (parts.Length < 5) throw new InvalidDataException("lockfile 格式无效");
+                if (parts.Length < 5)
+                {
+                    SetClientState("检测到客户端，但 LCU lockfile 内容无效", null);
+                    lockfilePath = null;
+                    return;
+                }
                 int port = Int32.Parse(parts[2]);
                 string password = parts[3];
                 string phase = await GetLcu("https://127.0.0.1:" + port + "/lol-gameflow/v1/gameflow-phase", password);
@@ -208,42 +233,72 @@ namespace HaidaoMayhemDesktop
                     string championId = FindMyChampionId(session);
                     SetClientState(String.IsNullOrEmpty(championId) ? "正在读取英雄选择" : "已同步客户端英雄", championId);
                 }
-                else if (phase.Trim().Trim('"') == "InProgress" && !String.IsNullOrEmpty(lastChampionId))
+                else if (phase.Trim().Trim('"') == "InProgress")
                 {
-                    SetClientState("对局中 · 使用本局英雄", lastChampionId);
+                    SetClientState(String.IsNullOrEmpty(lastChampionId)
+                        ? "对局已开始 · 请手动选择本局英雄"
+                        : "对局中 · 使用本局英雄", lastChampionId);
                 }
                 else
                 {
                     SetClientState("客户端已连接 · 等待选择英雄", null);
                 }
             }
-            catch
+            catch (UnauthorizedAccessException)
             {
                 lockfilePath = null;
-                SetClientState("客户端接口暂不可用", null);
+                SetClientState("检测到客户端，但无权读取 LCU 信息；请使用同一 Windows 用户启动", null);
+            }
+            catch (WebException ex)
+            {
+                lockfilePath = null;
+                string detail = ex.Status == WebExceptionStatus.Timeout ? "连接超时" : "连接被拒绝或接口暂不可用";
+                SetClientState("检测到客户端，但 LCU 接口" + detail, null);
+            }
+            catch (Exception ex)
+            {
+                lockfilePath = null;
+                SetClientState("检测到客户端，但读取失败（" + ex.GetType().Name + "）", null);
             }
             finally { clientTimer.Start(); }
         }
 
-        private static string FindLockfile()
+        private static string FindLockfile(out string status)
         {
+            Process[] clients = new Process[0];
+            bool foundClient = false;
+            bool readExecutablePath = false;
             try
             {
-                foreach (Process process in Process.GetProcessesByName("LeagueClientUx"))
+                clients = Process.GetProcessesByName("LeagueClientUx");
+                foundClient = clients.Length > 0;
+                foreach (Process process in clients)
                 {
                     try
                     {
-                        DirectoryInfo directory = new DirectoryInfo(Path.GetDirectoryName(process.MainModule.FileName));
+                        string executablePath = process.MainModule.FileName;
+                        if (String.IsNullOrEmpty(executablePath)) continue;
+                        readExecutablePath = true;
+                        DirectoryInfo directory = new DirectoryInfo(Path.GetDirectoryName(executablePath));
                         for (int i = 0; directory != null && i < 6; i++, directory = directory.Parent)
                         {
                             string candidate = Path.Combine(directory.FullName, "lockfile");
-                            if (File.Exists(candidate)) return candidate;
+                            if (File.Exists(candidate))
+                            {
+                                status = null;
+                                return candidate;
+                            }
                         }
                     }
                     catch { }
                 }
             }
             catch { }
+            finally { foreach (Process process in clients) process.Dispose(); }
+
+            if (!foundClient) status = "未检测到客户端进程 · 请打开英雄联盟客户端后等待自动重试";
+            else if (!readExecutablePath) status = "检测到客户端进程，但无法读取安装路径 · 请用同一 Windows 用户启动软件和游戏";
+            else status = "检测到客户端进程，但尚未找到 LCU lockfile · 客户端启动完成后会自动重试";
             return null;
         }
 

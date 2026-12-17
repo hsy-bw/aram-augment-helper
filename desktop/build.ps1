@@ -1,3 +1,5 @@
+param([switch]$SkipDataRefresh)
+
 $ErrorActionPreference = 'Stop'
 $desktopRoot = $PSScriptRoot
 $projectRoot = Split-Path -Parent $desktopRoot
@@ -8,9 +10,15 @@ $ocrPackageFile = Join-Path $cacheRoot 'tesseract.5.2.0.nupkg'
 $ocrPackageRoot = Join-Path $cacheRoot 'tesseract'
 $ocrModelFile = Join-Path $cacheRoot 'chi_sim.traineddata'
 $releaseRoot = Join-Path $desktopRoot 'release'
-$appRoot = Join-Path $releaseRoot 'HaidaoMayhem'
+$stageRoot = Join-Path $releaseRoot ('stage-' + [Guid]::NewGuid().ToString('N'))
+$appRoot = Join-Path $stageRoot 'HaidaoMayhem'
 $siteRoot = Join-Path $appRoot 'wwwroot'
 $zipPath = Join-Path $releaseRoot 'HaidaoMayhem-Windows.zip'
+
+if (-not $SkipDataRefresh) {
+    python (Join-Path $projectRoot 'scripts\fetch_data.py')
+    if ($LASTEXITCODE -ne 0) { throw '刷新统计数据失败；如需使用当前本地快照，可加 -SkipDataRefresh。' }
+}
 
 if (-not (Test-Path $packageFile)) {
     python (Join-Path $desktopRoot 'download_webview2.py') | Out-Null
@@ -35,14 +43,6 @@ if (-not (Test-Path $compiler)) {
 }
 
 if (-not (Test-Path $releaseRoot)) { New-Item -ItemType Directory -Path $releaseRoot | Out-Null }
-if (Test-Path $appRoot) {
-    $resolvedAppRoot = (Resolve-Path -LiteralPath $appRoot).Path
-    $resolvedReleaseRoot = (Resolve-Path -LiteralPath $releaseRoot).Path.TrimEnd('\') + '\'
-    if (-not $resolvedAppRoot.StartsWith($resolvedReleaseRoot, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "拒绝清理输出目录之外的路径：$resolvedAppRoot"
-    }
-    Remove-Item -LiteralPath $resolvedAppRoot -Recurse -Force
-}
 New-Item -ItemType Directory -Force -Path $siteRoot | Out-Null
 
 Copy-Item -LiteralPath (Join-Path $projectRoot 'index.html'), (Join-Path $projectRoot 'app.js'), (Join-Path $projectRoot 'style.css') -Destination $siteRoot -Force
@@ -91,13 +91,17 @@ Riot 开发者规则将海克斯胜率展示列为不批准的功能；本软件
 https://developer.microsoft.com/microsoft-edge/webview2/
 如 OCR 提示找不到本机运行库，可安装 Microsoft Visual C++ 2015-2022 x64 Redistributable：
 https://aka.ms/vs/17/release/vc_redist.x64.exe
-软件数据快照：16.24；更新版本需重新生成并分发新版软件包。
+软件内置数据快照：__DATA_SNAPSHOT__。重新打包时默认刷新数据；无网络时可使用当前快照。
 
 数据来源：czgreat/aramhex-data，采用 CC BY-NC 4.0。仅限非商业用途，并保留来源说明。
 OCR 组件：Tesseract 5.2.0 与 chi_sim 语言模型，许可文件见“第三方许可”文件夹。
 '@
+$latestData = Get-Content -LiteralPath (Join-Path $projectRoot 'data\latest.json') -Raw | ConvertFrom-Json
+$snapshotLabel = "$($latestData.patch) / $($latestData.snapshot_at)"
+$readme = $readme.Replace('__DATA_SNAPSHOT__', $snapshotLabel)
 Set-Content -LiteralPath (Join-Path $appRoot '使用说明.txt') -Value $readme -Encoding UTF8
 
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -Path (Join-Path $appRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal
-Get-Item -LiteralPath $exePath, $zipPath | Select-Object FullName, Length
+Remove-Item -LiteralPath $stageRoot -Recurse -Force
+Get-Item -LiteralPath $zipPath | Select-Object FullName, Length

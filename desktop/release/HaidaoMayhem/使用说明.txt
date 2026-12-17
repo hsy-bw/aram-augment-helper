@@ -12,7 +12,7 @@ Riot 开发者规则将海克斯胜率展示列为不批准的功能；本软件
 https://developer.microsoft.com/microsoft-edge/webview2/
 如 OCR 提示找不到本机运行库，可安装 Microsoft Visual C++ 2015-2022 x64 Redistributable：
 https://aka.ms/vs/17/release/vc_redist.x64.exe
-软件数据快照：16.24；更新版本需重新生成并分发新版软件包。
+软件内置数据快照：16.24 / 12/13/2026 11:00:00。重新打包时默认刷新数据；无网络时可使用当前快照。
 
 数据来源：czgreat/aramhex-data，采用 CC BY-NC 4.0。仅限非商业用途，并保留来源说明。
 OCR 组件：Tesseract 5.2.0 与 chi_sim 语言模型，许可文件见“第三方许可”文件夹。
