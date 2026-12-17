@@ -14,7 +14,7 @@
   <div class="shell">
     <header class="topbar">
       <a class="brand" href="#" aria-label="海斗参谋首页"><span class="brand-mark">H</span><span>海斗参谋<span class="brand-en"> / MAYHEM DESK</span></span></a>
-      <div class="top-meta"><span class="live-dot"></span><span id="data-status">正在连接公开数据</span><span class="top-separator">·</span><span id="patch-label">版本读取中</span></div>
+      <div class="top-meta"><span class="live-dot"></span><span id="data-status">正在连接公开数据</span><span class="top-separator">·</span><span id="patch-label">版本读取中</span><span class="top-separator">·</span><span id="client-status">桌面版检测客户端中</span></div>
       <button class="icon-button" id="refresh" title="刷新数据" aria-label="刷新数据">↻</button>
     </header>
 
@@ -41,6 +41,11 @@
           </div>
           <div class="pick-hint"><span class="hint-symbol">✳</span><span>点选下方候选海克斯，或直接搜索并加入。推荐会按英雄适配度与样本可靠性排序。</span></div>
 
+          <div class="live-recognition panel">
+            <div class="browser-head"><div><span class="section-kicker">LIVE SCREEN RECOGNITION</span><h3>当前画面识别</h3></div><span class="library-count" id="ocr-status">等待游戏画面</span></div>
+            <div id="detected-augments" class="detected-augments"><div class="no-results">开始对局并显示海克斯候选时自动识别</div></div>
+          </div>
+
           <div class="option-slots" id="option-slots"></div>
 
           <div class="augment-browser panel">
@@ -64,4 +69,3 @@
   <script src="./app.js"></script>
 </body>
 </html>
-

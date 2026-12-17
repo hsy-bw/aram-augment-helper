@@ -1,0 +1,103 @@
+$ErrorActionPreference = 'Stop'
+$desktopRoot = $PSScriptRoot
+$projectRoot = Split-Path -Parent $desktopRoot
+$cacheRoot = Join-Path $desktopRoot 'build-cache'
+$packageFile = Join-Path $cacheRoot 'microsoft.web.webview2.1.0.4402.50.nupkg'
+$packageRoot = Join-Path $cacheRoot 'webview2'
+$ocrPackageFile = Join-Path $cacheRoot 'tesseract.5.2.0.nupkg'
+$ocrPackageRoot = Join-Path $cacheRoot 'tesseract'
+$ocrModelFile = Join-Path $cacheRoot 'chi_sim.traineddata'
+$releaseRoot = Join-Path $desktopRoot 'release'
+$appRoot = Join-Path $releaseRoot 'HaidaoMayhem'
+$siteRoot = Join-Path $appRoot 'wwwroot'
+$zipPath = Join-Path $releaseRoot 'HaidaoMayhem-Windows.zip'
+
+if (-not (Test-Path $packageFile)) {
+    python (Join-Path $desktopRoot 'download_webview2.py') | Out-Null
+}
+
+if (-not (Test-Path (Join-Path $packageRoot 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'))) {
+    New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+    Expand-Archive -LiteralPath $packageFile -DestinationPath $packageRoot -Force
+}
+
+if (-not (Test-Path $ocrPackageFile) -or -not (Test-Path $ocrModelFile)) {
+    python (Join-Path $desktopRoot 'download_ocr.py') | Out-Null
+}
+if (-not (Test-Path (Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll'))) {
+    New-Item -ItemType Directory -Force -Path $ocrPackageRoot | Out-Null
+    Expand-Archive -LiteralPath $ocrPackageFile -DestinationPath $ocrPackageRoot -Force
+}
+
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $compiler)) {
+    throw '找不到 Windows 自带的 64 位 C# 编译器。'
+}
+
+if (-not (Test-Path $releaseRoot)) { New-Item -ItemType Directory -Path $releaseRoot | Out-Null }
+if (Test-Path $appRoot) {
+    $resolvedAppRoot = (Resolve-Path -LiteralPath $appRoot).Path
+    $resolvedReleaseRoot = (Resolve-Path -LiteralPath $releaseRoot).Path.TrimEnd('\') + '\'
+    if (-not $resolvedAppRoot.StartsWith($resolvedReleaseRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "拒绝清理输出目录之外的路径：$resolvedAppRoot"
+    }
+    Remove-Item -LiteralPath $resolvedAppRoot -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $siteRoot | Out-Null
+
+Copy-Item -LiteralPath (Join-Path $projectRoot 'index.html'), (Join-Path $projectRoot 'app.js'), (Join-Path $projectRoot 'style.css') -Destination $siteRoot -Force
+Copy-Item -LiteralPath (Join-Path $projectRoot 'data') -Destination (Join-Path $siteRoot 'data') -Recurse -Force
+
+$libRoot = Join-Path $packageRoot 'lib\net462'
+Copy-Item -LiteralPath (Join-Path $libRoot 'Microsoft.Web.WebView2.Core.dll'), (Join-Path $libRoot 'Microsoft.Web.WebView2.WinForms.dll') -Destination $appRoot -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'runtimes\win-x64\native\WebView2Loader.dll') -Destination $appRoot -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'LICENSE.txt') -Destination (Join-Path $appRoot 'LICENSE-WebView2.txt') -Force
+Copy-Item -LiteralPath (Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll') -Destination $appRoot -Force
+Copy-Item -LiteralPath (Join-Path $ocrPackageRoot 'x64') -Destination $appRoot -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $desktopRoot 'third-party-licenses') -Destination (Join-Path $appRoot '第三方许可') -Recurse -Force
+New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'tessdata') | Out-Null
+Copy-Item -LiteralPath $ocrModelFile -Destination (Join-Path $appRoot 'tessdata\chi_sim.traineddata') -Force
+
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$exePath = Join-Path $appRoot '海斗参谋.exe'
+$compilerArgs = @(
+    '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+    "/out:$exePath",
+    "/reference:$(Join-Path $framework 'System.dll')",
+    "/reference:$(Join-Path $framework 'System.Core.dll')",
+    "/reference:$(Join-Path $framework 'System.Drawing.dll')",
+    "/reference:$(Join-Path $framework 'System.Windows.Forms.dll')",
+    "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')",
+    "/reference:$(Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll')",
+    "/reference:$(Join-Path $libRoot 'Microsoft.Web.WebView2.Core.dll')",
+    "/reference:$(Join-Path $libRoot 'Microsoft.Web.WebView2.WinForms.dll')",
+    (Join-Path $desktopRoot 'Program.cs')
+)
+& $compiler $compilerArgs
+if ($LASTEXITCODE -ne 0) { throw "C# 编译失败，代码：$LASTEXITCODE" }
+
+$readme = @'
+海斗参谋 · 海克斯选择助手（Windows 便携版）
+
+启动：双击 海斗参谋.exe。请保留 wwwroot 文件夹和同目录 DLL，不要只复制 exe。
+本程序不需要域名或网络连接即可读取随包数据。首次打开时，浏览器内核会在本机建立用户配置文件。
+桌面版会尝试从英雄联盟客户端本机接口同步英雄选择；客户端未运行或接口不可用时可在软件中手动选择。
+对局时请让英雄联盟游戏窗口处于前台；程序在本机识别画面中的海克斯卡片，并显示观察胜率、适配差值和样本量。双屏时可把本软件放在另一块屏幕查看。
+截图识别只在本机进行，临时截图处理后立即删除，不会上传。若画面识别失败，可先确认游戏窗口位于前台并使用简体中文界面。
+本机英雄同步使用 Riot 未正式支持的 LCU 接口，客户端更新后可能失效；程序不读游戏内存、不向游戏写入操作，也不上传客户端凭据。
+Riot 开发者规则将海克斯胜率展示列为不批准的功能；本软件未获 Riot 批准，使用前请了解并自行承担规则风险。
+
+如提示缺少 WebView2 Runtime，请从微软官方下载并安装 Evergreen Runtime 后重试：
+https://developer.microsoft.com/microsoft-edge/webview2/
+如 OCR 提示找不到本机运行库，可安装 Microsoft Visual C++ 2015-2022 x64 Redistributable：
+https://aka.ms/vs/17/release/vc_redist.x64.exe
+软件数据快照：16.24；更新版本需重新生成并分发新版软件包。
+
+数据来源：czgreat/aramhex-data，采用 CC BY-NC 4.0。仅限非商业用途，并保留来源说明。
+OCR 组件：Tesseract 5.2.0 与 chi_sim 语言模型，许可文件见“第三方许可”文件夹。
+'@
+Set-Content -LiteralPath (Join-Path $appRoot '使用说明.txt') -Value $readme -Encoding UTF8
+
+if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+Compress-Archive -Path (Join-Path $appRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal
+Get-Item -LiteralPath $exePath, $zipPath | Select-Object FullName, Length

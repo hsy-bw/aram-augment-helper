@@ -1,10 +1,14 @@
-const DATA_ROOT = 'https://raw.githubusercontent.com/czgreat/aramhex-data/main/';
+const DATA_ROOT = './data/';
 const FALLBACK_PATCH = 'patches/16.24/normal';
 const $ = (id) => document.getElementById(id);
-const state = { champions: {}, augments: {}, heroAugments: {}, meta: {}, patch: '', championId: localStorage.getItem('mayhem-champion') || '', selected: [], busy: false };
+const state = { champions: {}, augments: {}, heroAugments: {}, meta: {}, patch: '', championId: localStorage.getItem('mayhem-champion') || '', selected: [], detected: [], busy: false };
 const rarityNames = { prismatic: '棱彩', gold: '黄金', silver: '白银' };
 const chinesePercent = (value) => `${(value * 100).toFixed(1)}%`;
 const num = (value) => new Intl.NumberFormat('zh-CN').format(value || 0);
+let pendingClientChampion = '';
+let pendingOcrText = '';
+let previousOcrSet = '';
+let previousOcrCount = 0;
 
 async function getJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
@@ -15,7 +19,7 @@ async function getJson(url) {
 async function loadData() {
   if (state.busy) return;
   state.busy = true;
-  $('data-status').textContent = '正在更新公开数据';
+  $('data-status').textContent = '正在读取本站数据';
   try {
     const latest = await getJson(`${DATA_ROOT}latest.json`);
     const root = DATA_ROOT + (latest.path || FALLBACK_PATCH);
@@ -27,15 +31,17 @@ async function loadData() {
     state.meta = meta; state.patch = latest.patch || '当前';
     if (!state.champions[state.championId]) state.championId = Object.keys(champions).find(id => champions[id].name === '亚索') || Object.keys(champions)[0];
     localStorage.setItem('mayhem-champion', state.championId);
-    $('data-status').textContent = '公开数据已连接';
+    $('data-status').textContent = '本站数据已载入';
     $('patch-label').textContent = `PATCH ${state.patch}`;
     $('source-line').innerHTML = `数据来源：<a href="https://github.com/czgreat/aramhex-data" target="_blank" rel="noreferrer">github.com/czgreat/aramhex-data</a> · ${new Date(latest.snapshot_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'})} 快照`;
     render();
+    if (pendingClientChampion) applyClientChampion(pendingClientChampion);
+    if (pendingOcrText) processOcrText(pendingOcrText);
   } catch (error) {
     $('data-status').textContent = '数据暂不可用';
     $('patch-label').textContent = '网络连接后重试';
-    $('source-line').textContent = '公开数据未载入；请检查网络后刷新';
-    toast('无法连接公开数据源，请稍后刷新重试');
+    $('source-line').textContent = '数据未载入；请稍后刷新重试';
+    toast('本站数据暂不可用，请稍后刷新重试');
     console.error(error);
   } finally { state.busy = false; }
 }
@@ -106,11 +112,97 @@ function renderAugments(rows) {
 function render() {
   if (!Object.keys(state.champions).length) return;
   const rows = getAugmentRows();
-  renderChampions(); renderSlots(rows); renderAugments(rows);
+  renderChampions(); renderSlots(rows); renderAugments(rows); renderDetectedAugments(rows);
+}
+
+function normalizeOcr(value) { return String(value || '').toLowerCase().replace(/[^\p{Script=Han}a-z0-9]/giu, ''); }
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let previous = row[0]; row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const old = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+      previous = old;
+    }
+  }
+  return row[b.length];
+}
+function matchOcrNames(text) {
+  const lines = String(text || '').split(/[\r\n]+/).map(normalizeOcr).filter(line => line.length >= 2);
+  const scores = [];
+  for (const [id, augment] of Object.entries(state.augments)) {
+    const name = normalizeOcr(augment.name);
+    if (name.length < 2) continue;
+    let best = 0;
+    for (const line of lines) {
+      if (line.includes(name)) { best = 1; break; }
+      const width = name.length;
+      const min = Math.max(2, width - 1), max = Math.min(line.length, width + 1);
+      for (let length = min; length <= max; length++) {
+        for (let start = 0; start + length <= line.length; start++) {
+          const sample = line.slice(start, start + length);
+          const score = 1 - editDistance(name, sample) / Math.max(width, length);
+          if (score > best) best = score;
+        }
+      }
+    }
+    if (best >= 0.78) scores.push({ id, score: best });
+  }
+  return scores.sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.id);
+}
+function processOcrText(text) {
+  pendingOcrText = text;
+  if (!Object.keys(state.augments).length || !selectedChampion()) return;
+  const ids = matchOcrNames(text);
+  const key = ids.slice().sort().join(',');
+  previousOcrCount = key === previousOcrSet ? previousOcrCount + 1 : 1;
+  previousOcrSet = key;
+  if (previousOcrCount >= 2 && key !== state.detected.slice().sort().join(',')) {
+    state.detected = ids;
+    $('ocr-status').textContent = ids.length ? `识别到 ${ids.length} 项` : '未发现候选卡片';
+    render();
+  } else if (!key) {
+    $('ocr-status').textContent = '未发现候选卡片';
+  } else {
+    $('ocr-status').textContent = '正在确认识别结果…';
+  }
+}
+function renderDetectedAugments(rows) {
+  const chosen = state.detected.map(id => rows.find(item => item.id === id)).filter(Boolean);
+  $('detected-augments').innerHTML = chosen.length ? chosen.map(item => `<div class="detected-row"><strong>${item.name}</strong><span class="detected-win">${chinesePercent(item.row.win_rate)} 胜率</span><span class="detected-delta ${item.delta >= 0 ? 'positive' : 'negative'}">${item.delta >= 0 ? '+' : ''}${(item.delta * 100).toFixed(1)} pp</span><small>${num(item.games)} 局${item.confidence === 'low' ? ' · 小样本' : ''}</small></div>`).join('') : '<div class="no-results">开始对局并显示海克斯候选时自动识别</div>';
 }
 
 let toastTimer;
 function toast(message) { const el = $('toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
+
+function applyClientChampion(id) {
+  if (!state.champions[id]) { pendingClientChampion = id; return; }
+  pendingClientChampion = '';
+  if (id === state.championId) return;
+  state.championId = id;
+  state.selected = [];
+  state.detected = [];
+  localStorage.setItem('mayhem-champion', id);
+  render();
+  toast(`已自动切换到 ${state.champions[id].name}`);
+}
+
+if (window.chrome?.webview) {
+  window.chrome.webview.addEventListener('message', event => {
+    const message = event.data || {};
+    if (message.type !== 'client-state') return;
+    $('client-status').textContent = message.status || '客户端状态未知';
+    const id = String(message.championId || '');
+    if (id) applyClientChampion(id);
+  });
+  window.chrome.webview.addEventListener('message', event => {
+    const message = event.data || {};
+    if (message.type === 'screen-ocr') processOcrText(message.text || '');
+    if (message.type === 'screen-ocr-error') $('ocr-status').textContent = `OCR 初始化失败：${message.message}`;
+  });
+  window.chrome.webview.postMessage('ready');
+}
 
 $('champion-search').addEventListener('input', renderChampions);
 $('augment-search').addEventListener('input', () => renderAugments(getAugmentRows()));
@@ -118,4 +210,3 @@ $('clear-options').addEventListener('click', () => { state.selected = []; render
 $('refresh').addEventListener('click', loadData);
 document.addEventListener('keydown', event => { if (event.key === '/' && !['INPUT','TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); $('champion-search').focus(); } });
 loadData();
-
