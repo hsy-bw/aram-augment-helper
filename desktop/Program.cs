@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Management;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Tesseract;
@@ -266,15 +267,22 @@ namespace HaidaoMayhemDesktop
                 }
 
                 stage = "读取 LCU lockfile";
-                string[] parts = ReadLockfile(lockfilePath).Trim().Split(':');
-                if (parts.Length < 5)
+                string lockfile = String.Empty;
+                try { lockfile = ReadLockfile(lockfilePath); }
+                catch (IOException) { }
+
+                int port;
+                string password;
+                if (!TryParseLockfile(lockfile, out port, out password))
                 {
-                    SetClientState("检测到客户端，但 LCU lockfile 内容无效", null);
-                    lockfilePath = null;
-                    return;
+                    stage = "读取客户端启动参数";
+                    if (!TryGetLcuCredentialsFromProcess(out port, out password))
+                    {
+                        SetClientState("LCU lockfile 格式不兼容，且未读取到启动参数 · 请点“定位客户端”重选 LeagueClientUx.exe", null);
+                        lockfilePath = null;
+                        return;
+                    }
                 }
-                int port = Int32.Parse(parts[2]);
-                string password = parts[3];
                 stage = "读取对局阶段";
                 string phase = await GetLcu("https://127.0.0.1:" + port + "/lol-gameflow/v1/gameflow-phase", password);
                 if (phase.Trim().Trim('"') == "ChampSelect")
@@ -337,6 +345,56 @@ namespace HaidaoMayhemDesktop
                 }
             }
             return String.Empty;
+        }
+
+        private static bool TryParseLockfile(string contents, out int port, out string password)
+        {
+            port = 0;
+            password = null;
+            if (String.IsNullOrWhiteSpace(contents)) return false;
+            string[] parts = contents.Trim().TrimStart('\uFEFF').Split(':');
+            if (parts.Length < 5 || !Int32.TryParse(parts[2], out port) || port < 1 || String.IsNullOrEmpty(parts[3])) return false;
+            password = parts[3];
+            return true;
+        }
+
+        private static bool TryGetLcuCredentialsFromProcess(out int port, out string password)
+        {
+            port = 0;
+            password = null;
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, CommandLine FROM Win32_Process WHERE Name='LeagueClientUx.exe'"))
+                using (ManagementObjectCollection processes = searcher.Get())
+                {
+                    foreach (ManagementObject process in processes)
+                    {
+                        using (process)
+                        {
+                            string commandLine = Convert.ToString(process["CommandLine"]);
+                            string portText = GetCommandLineArgument(commandLine, "--app-port");
+                            string token = GetCommandLineArgument(commandLine, "--remoting-auth-token");
+                            if (Int32.TryParse(portText, out port) && port > 0 && !String.IsNullOrEmpty(token))
+                            {
+                                password = token;
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static string GetCommandLineArgument(string commandLine, string name)
+        {
+            if (String.IsNullOrEmpty(commandLine)) return null;
+            string pattern = "(?:^|\\s)" + Regex.Escape(name) + "(?:=|\\s+)(?:\"([^\"]*)\"|(\\S+))";
+            Match match = Regex.Match(commandLine, pattern, RegexOptions.IgnoreCase);
+            if (!match.Success) return null;
+            return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
         }
 
         private static string FindLockfile(out string status)

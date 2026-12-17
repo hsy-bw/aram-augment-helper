@@ -63,6 +63,7 @@ $compilerArgs = @(
     "/reference:$(Join-Path $framework 'System.Core.dll')",
     "/reference:$(Join-Path $framework 'System.Drawing.dll')",
     "/reference:$(Join-Path $framework 'System.Windows.Forms.dll')",
+    "/reference:$(Join-Path $framework 'System.Management.dll')",
     "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')",
     "/reference:$(Join-Path $ocrPackageRoot 'lib\net47\Tesseract.dll')",
     "/reference:$(Join-Path $libRoot 'Microsoft.Web.WebView2.Core.dll')",
