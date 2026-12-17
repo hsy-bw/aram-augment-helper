@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#10130f" />
+  <title>海斗参谋 · 海克斯选择助手</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="海斗参谋首页"><span class="brand-mark">H</span><span>海斗参谋<span class="brand-en"> / MAYHEM DESK</span></span></a>
+      <div class="top-meta"><span class="live-dot"></span><span id="data-status">正在连接公开数据</span><span class="top-separator">·</span><span id="patch-label">版本读取中</span></div>
+      <button class="icon-button" id="refresh" title="刷新数据" aria-label="刷新数据">↻</button>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div class="eyebrow"><span class="eyebrow-line"></span> PICK SMARTER, PLAY YOUR WAY</div>
+        <h1>这张海克斯，<em>适合你吗？</em></h1>
+        <p>选好英雄，再把候选海克斯放上来。用真实对局数据，看胜率、适配差值和样本量。</p>
+      </section>
+
+      <section class="workspace">
+        <aside class="champion-panel panel">
+          <div class="section-kicker">01 / YOUR CHAMPION</div>
+          <div class="panel-title-row"><h2>选择英雄</h2><span class="mini-label">国服 · 常规规则</span></div>
+          <label class="search-wrap"><span class="search-icon">⌕</span><input id="champion-search" type="search" placeholder="搜索英雄名称" autocomplete="off" /><kbd>/</kbd></label>
+          <div class="champion-grid" id="champion-grid" aria-label="英雄列表"></div>
+          <div class="champion-summary" id="champion-summary"></div>
+        </aside>
+
+        <section class="recommend-panel">
+          <div class="recommend-heading">
+            <div><div class="section-kicker">02 / AUGMENT PICK</div><h2>三选一，怎么拿？</h2></div>
+            <button class="text-button" id="clear-options">清空候选 <span>↗</span></button>
+          </div>
+          <div class="pick-hint"><span class="hint-symbol">✳</span><span>点选下方候选海克斯，或直接搜索并加入。推荐会按英雄适配度与样本可靠性排序。</span></div>
+
+          <div class="option-slots" id="option-slots"></div>
+
+          <div class="augment-browser panel">
+            <div class="browser-head"><div><span class="section-kicker">AUGMENT LIBRARY</span><h3>添加候选</h3></div><span class="library-count" id="library-count">— 项可选</span></div>
+            <label class="search-wrap augment-search"><span class="search-icon">⌕</span><input id="augment-search" type="search" placeholder="搜索海克斯名称" autocomplete="off" /><kbd>↵</kbd></label>
+            <div class="augment-list" id="augment-list"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="method-note">
+        <div class="note-icon">i</div>
+        <div><strong>怎么看这些数字</strong><p>胜率是该英雄在对局结束时持有此海克斯的观察胜率；“适配差值”是它与该英雄整体胜率的差。它们描述相关性，不代表海克斯带来胜利。低样本会降低推荐把握度。</p></div>
+        <a href="https://github.com/czgreat/aramhex-data" target="_blank" rel="noreferrer">数据口径 ↗</a>
+      </section>
+    </main>
+
+    <footer><span>非官方玩家工具 · 与 Riot Games 无隶属关系</span><span id="source-line">统计数据载入后显示来源与快照时间</span></footer>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
+
